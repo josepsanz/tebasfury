@@ -106,6 +106,14 @@ async function request<T>(
       .text()
       .then((text) => text.slice(0, ERROR_BODY_LIMIT).trim())
       .catch(() => "");
+    // A 401 is the credential, whatever the token exchange said. On 2026-11-11 LaLiga
+    // began refusing every token issued to its WEB client while the exchange kept
+    // succeeding, so this is the only place that state can be recognised.
+    if (res.status === 401) {
+      throw new CredentialError(
+        `LaLiga API refused the access token for ${path}${detail === "" ? "" : `: ${detail}`}`,
+      );
+    }
     throw new LaLigaApiError(
       `LaLiga API answered ${res.status} for ${path}${detail === "" ? "" : `: ${detail}`}`,
       res.status,

@@ -54,7 +54,7 @@ export default async function SyncPage() {
           ? "A LaLiga credential is stored. Standings sync every few minutes while a " +
             "round is live; players and the market log are swept every six hours. Trigger " +
             "either here to check."
-          : "No LaLiga credential is stored yet, so nothing can sync. Paste a bootstrap refresh token below."}
+          : "No LaLiga credential is stored yet, so nothing can sync. Sign in to LaLiga below."}
       </p>
 
       {credentialFailed && (

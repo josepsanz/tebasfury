@@ -10,9 +10,9 @@ import { CREDENTIAL_ERROR_NAME } from "@/lib/fantasy-client";
  */
 export const CREDENTIAL_RECOVERY_MESSAGE =
   "The stored LaLiga credential no longer works, and nothing will sync until it is " +
-  "replaced. Follow “Recovering the LaLiga credential” in docs/deployment.md: sign in " +
-  "at miliga.laliga.com, capture a fresh refresh token from the network tab, and paste " +
-  "it above.";
+  "replaced. Use “Replace the LaLiga credential” below: open the sign-in, copy the code " +
+  "from the page it leaves you on, and paste it back. The steps are under “Recovering " +
+  "the LaLiga credential” in docs/deployment.md.";
 
 /**
  * Whether a recorded `sync_runs.error` is the credential state rather than an

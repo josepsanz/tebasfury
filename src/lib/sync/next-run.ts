@@ -6,6 +6,15 @@ export const MAX_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const FAILURE_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
+ * The shortest wait after a run that failed on the credential, on either chain.
+ *
+ * Retrying cannot fix a credential — a person has to replace it — so the only job of the
+ * booking is to keep the chain alive until they do. An hour does that for the cost of 24
+ * messages a day, where the standings chain's five minutes spent 288.
+ */
+export const CREDENTIAL_FAILURE_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
  * Decides when the next sync should run, from data the run already fetched.
  *
  * While a gameweek is live the table moves, so we come back quickly. Otherwise we
@@ -153,6 +162,15 @@ export const STANDINGS_OVERDUE_LIVE_MS = 25 * 60 * 1000;
 export const STANDINGS_OVERDUE_IDLE_MS = MAX_INTERVAL_MS + 30 * 60 * 1000;
 
 /**
+ * The same question when the last standings run failed on the credential.
+ *
+ * That run booked its successor `CREDENTIAL_FAILURE_INTERVAL_MS` out, so the live
+ * threshold would call a healthy, backing-off chain dead twice before it fires — and every
+ * "revival" is a second chain. The back-off plus half an hour of drift.
+ */
+export const STANDINGS_OVERDUE_CREDENTIAL_MS = CREDENTIAL_FAILURE_INTERVAL_MS + 30 * 60 * 1000;
+
+/**
  * How late past its booked slot the sweep may be before it is presumed dead.
  *
  * Not a constant gap since the last run: on the grid a healthy gap runs from 5.5 h to about
@@ -184,11 +202,13 @@ export function overdueChains({
   standingsLastRunAt,
   sweepLastRunAt,
   isLive,
+  standingsLastFailedOnCredential = false,
   now,
 }: {
   standingsLastRunAt: Date | null;
   sweepLastRunAt: Date | null;
   isLive: boolean;
+  standingsLastFailedOnCredential?: boolean;
   now: Date;
 }): ChainRevival {
   const overdue = (lastRunAt: Date | null, threshold: number): boolean => {
@@ -205,7 +225,11 @@ export function overdueChains({
   return {
     standings: overdue(
       standingsLastRunAt,
-      isLive ? STANDINGS_OVERDUE_LIVE_MS : STANDINGS_OVERDUE_IDLE_MS,
+      !isLive
+        ? STANDINGS_OVERDUE_IDLE_MS
+        : standingsLastFailedOnCredential
+          ? STANDINGS_OVERDUE_CREDENTIAL_MS
+          : STANDINGS_OVERDUE_LIVE_MS,
     ),
     players:
       sweepLastRunAt === null

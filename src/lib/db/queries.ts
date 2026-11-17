@@ -226,12 +226,18 @@ export async function loadLastStandingsRunAt(db: Db): Promise<Date | null> {
  * data is fresh but whether the chain still exists, and a run that failed and booked its
  * successor five minutes out is as alive as one that worked.
  */
-export type ChainHeartbeats = { standingsAt: Date | null; sweepAt: Date | null; isLive: boolean };
+export type ChainHeartbeats = {
+  standingsAt: Date | null;
+  /** The latest standings run's recorded error, so the watchdog can tell a back-off from a death. */
+  standingsError: string | null;
+  sweepAt: Date | null;
+  isLive: boolean;
+};
 
 export async function loadChainHeartbeats(db: Db): Promise<ChainHeartbeats> {
   const [standings, sweep, week] = await Promise.all([
     db
-      .select({ startedAt: syncRuns.startedAt })
+      .select({ startedAt: syncRuns.startedAt, error: syncRuns.error })
       .from(syncRuns)
       .where(notLike(syncRuns.trigger, "players-%"))
       .orderBy(desc(syncRuns.startedAt))
@@ -251,6 +257,7 @@ export async function loadChainHeartbeats(db: Db): Promise<ChainHeartbeats> {
 
   return {
     standingsAt: standings[0]?.startedAt ?? null,
+    standingsError: standings[0]?.error ?? null,
     sweepAt: sweep[0]?.startedAt ?? null,
     isLive: week[0]?.isLive ?? false,
   };

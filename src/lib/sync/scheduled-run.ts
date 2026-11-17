@@ -1,9 +1,15 @@
+import { CredentialError } from "@/lib/fantasy-client";
 import type { SyncResult } from "./index";
-import { nextRunAfterFailure } from "./next-run";
+import { CREDENTIAL_FAILURE_INTERVAL_MS, nextRunAfterFailure } from "./next-run";
 
+/**
+ * `booked` says whether the failed run's successor reached QStash. It decides the
+ * endpoint's answer (`failureStatus`): a chain that has its successor must not also ask
+ * QStash to retry, or the retry books a second one.
+ */
 export type ScheduledRun<T extends { nextRunAt: Date } = SyncResult> =
   | { status: "succeeded"; result: T }
-  | { status: "failed"; error: unknown };
+  | { status: "failed"; error: unknown; booked: boolean };
 
 /**
  * Runs a sync and books its successor — whether or not the run worked.
@@ -16,8 +22,15 @@ export type ScheduledRun<T extends { nextRunAt: Date } = SyncResult> =
  * "Sync now" brings it back.
  *
  * So the successor is booked on both paths, and the caller still gets the failure to
- * report — a 500 on the endpoint, so QStash retries the delivery as well. Its retries
- * are the fast recovery; this booking is what survives them running out.
+ * report. It is booked ONCE: until 2026-11-17 the endpoint also answered 500 so that
+ * QStash would retry the delivery, and every retry was a fresh run that booked a
+ * successor of its own. One failed delivery became four chains, each failure multiplied
+ * them again, and in six days of an expired credential they spent QStash's daily quota
+ * by dawn — taking the watchdog's schedule down with it. `failureStatus` now asks for a
+ * retry only when the booking itself failed, when it is the one recovery left.
+ *
+ * A credential failure backs off to `CREDENTIAL_FAILURE_INTERVAL_MS` at least: no retry
+ * can fix it, only a person can, and the chain only needs to be alive when they do.
  *
  * The rebooking is itself allowed to fail without masking the original error: if
  * QStash is the thing that is down, there is nothing further to try, and the daily
@@ -40,12 +53,31 @@ export async function runAndSchedule<T extends { nextRunAt: Date }>(deps: {
     return { status: "succeeded", result };
   } catch (error) {
     try {
-      await deps.schedule((deps.nextAfterFailure ?? nextRunAfterFailure)(deps.now));
+      await deps.schedule(retryAt(error, deps.now, deps.nextAfterFailure ?? nextRunAfterFailure));
+      return { status: "failed", error, booked: true };
     } catch {
       // Nothing left to do here. The run's own error is the one worth reporting.
+      return { status: "failed", error, booked: false };
     }
-    return { status: "failed", error };
   }
+}
+
+function retryAt(error: unknown, now: Date, nextAfterFailure: (now: Date) => Date): Date {
+  const next = nextAfterFailure(now);
+  if (!(error instanceof CredentialError)) return next;
+  const floor = now.getTime() + CREDENTIAL_FAILURE_INTERVAL_MS;
+  return next.getTime() >= floor ? next : new Date(floor);
+}
+
+/**
+ * The HTTP status a QStash-delivered endpoint answers for a failed run.
+ *
+ * 2xx means "do not retry". That is right whenever the successor is booked — the booking
+ * IS the retry, and a QStash retry on top of it forks the chain. Only a run whose booking
+ * was lost needs QStash to deliver it again, so only that one answers 500.
+ */
+export function failureStatus(outcome: { booked: boolean }): number {
+  return outcome.booked ? 200 : 500;
 }
 
 /** The text a caller shows for a failed run. */

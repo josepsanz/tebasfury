@@ -7,7 +7,7 @@ import { scheduleNextRun, verifyQStashSignature } from "@/lib/scheduler";
 import { SYNC_COLLAPSE_WINDOW_MS } from "@/lib/sync/next-run";
 import { runSync } from "@/lib/sync";
 import { describeFailure } from "@/lib/sync/failure";
-import { failureMessage, runAndSchedule } from "@/lib/sync/scheduled-run";
+import { failureMessage, failureStatus, runAndSchedule } from "@/lib/sync/scheduled-run";
 
 export async function POST(request: Request) {
   const body = await request.text();
@@ -61,9 +61,12 @@ export async function POST(request: Request) {
       error: describeFailure(outcome.error),
     });
 
-    // A 500 so QStash retries this delivery too: its retries are the fast recovery,
-    // and the successor `runAndSchedule` booked is what survives them running out.
-    return Response.json({ error: failureMessage(outcome.error) }, { status: 500 });
+    // A 500 only when the successor was NOT booked. A retry on top of a booked successor
+    // is a second chain: see `runAndSchedule` for the week that taught this.
+    return Response.json(
+      { error: failureMessage(outcome.error), booked: outcome.booked },
+      { status: failureStatus(outcome) },
+    );
   }
 
   return Response.json({
