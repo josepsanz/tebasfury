@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { claimPlayerSweep, claimStandingsRun, loadChainHeartbeats, markClaimedRunFailed } from "@/lib/db/queries";
-import { createClient } from "@/lib/fantasy-client";
+import { CREDENTIAL_ERROR_NAME, createClient } from "@/lib/fantasy-client";
 import { getEnv } from "@/lib/env";
 import { scheduleNextRun, schedulePlayerSweep, verifyQStashSignature } from "@/lib/scheduler";
 import {
@@ -13,7 +13,7 @@ import {
 import { runSync } from "@/lib/sync";
 import { runPlayerSweep } from "@/lib/sync/players";
 import { describeFailure } from "@/lib/sync/failure";
-import { failureMessage, runAndSchedule } from "@/lib/sync/scheduled-run";
+import { failureMessage, failureStatus, runAndSchedule } from "@/lib/sync/scheduled-run";
 
 /**
  * Long, because a revival is a full run: this endpoint does nothing at all almost every
@@ -56,6 +56,8 @@ export async function POST(request: Request) {
     standingsLastRunAt: heartbeats.standingsAt,
     sweepLastRunAt: heartbeats.sweepAt,
     isLive: heartbeats.isLive,
+    standingsLastFailedOnCredential:
+      heartbeats.standingsError?.startsWith(`${CREDENTIAL_ERROR_NAME}:`) ?? false,
     now,
   });
 
@@ -69,6 +71,7 @@ export async function POST(request: Request) {
 
   const revived: string[] = [];
   const failures: string[] = [];
+  let unbooked = false;
 
   if (dead.standings) {
     const runId = randomUUID();
@@ -98,6 +101,7 @@ export async function POST(request: Request) {
           error: describeFailure(outcome.error),
         });
         failures.push(`standings: ${failureMessage(outcome.error)}`);
+        if (!outcome.booked) unbooked = true;
       } else {
         revived.push("standings");
       }
@@ -134,16 +138,18 @@ export async function POST(request: Request) {
           error: describeFailure(outcome.error),
         });
         failures.push(`players: ${failureMessage(outcome.error)}`);
+        if (!outcome.booked) unbooked = true;
       } else {
         revived.push("players");
       }
     }
   }
 
-  // A 500 so the schedule's own delivery is retried: a revival that failed leaves the
-  // chain exactly as dead as it found it, and the next firing is half an hour away.
+  // A 500 only when a failed revival also failed to book its successor: then the chain is
+  // exactly as dead as it was found, and the retry is worth having. A revival that failed
+  // but booked one has restarted the chain, and retrying would start a second.
   if (failures.length > 0) {
-    return Response.json({ revived, failures }, { status: 500 });
+    return Response.json({ revived, failures }, { status: failureStatus({ booked: !unbooked }) });
   }
 
   return Response.json({ revived });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   decideNextRun,
+  CREDENTIAL_FAILURE_INTERVAL_MS,
+  STANDINGS_OVERDUE_CREDENTIAL_MS,
   nextRunAfterFailure,
   nextPlayerSweep,
   nextPlayerSweepAfterFailure,
@@ -173,6 +175,20 @@ describe("overdueChains", () => {
     // mid-gameweek, and nothing noticed until a person did. Ten minutes is the cadence;
     // anything past two and a half of them, while a week is being played, is not slow.
     expect(overdueChains({ ...healthy, standingsLastRunAt: ago(STANDINGS_OVERDUE_LIVE_MS) }))
+      .toMatchObject({ standings: true });
+  });
+
+  it("gives a live chain backing off a credential failure its whole back-off", () => {
+    // A credential failure books its successor an hour out. Judged by the live threshold,
+    // the watchdog would "revive" that chain every half hour and fork a new one each time.
+    const backingOff = {
+      ...healthy,
+      standingsLastFailedOnCredential: true,
+      standingsLastRunAt: ago(CREDENTIAL_FAILURE_INTERVAL_MS),
+    };
+    expect(overdueChains(backingOff)).toMatchObject({ standings: false });
+
+    expect(overdueChains({ ...backingOff, standingsLastRunAt: ago(STANDINGS_OVERDUE_CREDENTIAL_MS) }))
       .toMatchObject({ standings: true });
   });
 

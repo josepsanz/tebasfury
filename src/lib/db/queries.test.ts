@@ -579,6 +579,7 @@ describe("loadChainHeartbeats", () => {
   it("reports both chains silent before anything has ever run", async () => {
     expect(await loadChainHeartbeats(h.db)).toEqual({
       standingsAt: null,
+      standingsError: null,
       sweepAt: null,
       isLive: false,
     });
@@ -597,7 +598,11 @@ describe("loadChainHeartbeats", () => {
       error: "CredentialError: expired",
     });
 
-    expect((await loadChainHeartbeats(h.db)).standingsAt).toEqual(new Date("2026-09-14T11:00:00Z"));
+    expect(await loadChainHeartbeats(h.db)).toMatchObject({
+      standingsAt: new Date("2026-09-14T11:00:00Z"),
+      // Read back so the watchdog can tell a credential back-off from a dead chain.
+      standingsError: "CredentialError: expired",
+    });
   });
 
   it("keeps the two chains' heartbeats apart", async () => {
@@ -630,6 +635,7 @@ describe("loadChainHeartbeats", () => {
 
     expect(await loadChainHeartbeats(h.db)).toEqual({
       standingsAt: new Date("2026-09-14T11:54:10Z"),
+      standingsError: null,
       sweepAt: new Date("2026-09-14T09:00:00Z"),
       isLive: true,
     });
