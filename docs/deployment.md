@@ -299,28 +299,43 @@ Nothing syncs until this is done, and it cannot be done from a deploy: the LaLig
 account is a Google login, so there is no password to store, and the refresh token it
 issues rotates on every use.
 
-Sign in to the portal as an admin, open **/admin/sync**, and paste a bootstrap refresh
-token into the field. Capture it with the four steps below. Then press **Sync now**:
-the first run backfills the season and books the next run on QStash, and from then on
-the chain schedules itself.
+Sign in to the portal as an admin, open **/admin/sync**, and follow "Replace the
+LaLiga credential" there — the steps below. Then press **Sync now**: the first run
+backfills the season and books the next run on QStash, and from then on the chain
+schedules itself.
 
 ### Recovering the LaLiga credential
 
-The same four steps recover the credential later. They are needed if `CREDENTIALS_KEY`
-is changed (the stored token can no longer be decrypted), if the refresh token is
-unused for more than 90 days, or if LaLiga invalidates it. The admin page names this
-state explicitly — "the credential needs re-bootstrapping" — both for a manual run and
-in the history of scheduled ones.
+The same steps recover the credential later. They are needed if `CREDENTIALS_KEY` is
+changed (the stored token can no longer be decrypted), if the refresh token is unused
+for more than 90 days, or if LaLiga invalidates it. The admin page names this state
+explicitly — "the credential needs re-bootstrapping" — both for a manual run and in the
+history of scheduled ones. Since 2026-11-17 an API `401` counts as this state too.
 
-1. Open <https://miliga.laliga.com/> and sign in with Google.
-2. Open DevTools, go to the **Network** tab, and filter on `token`.
-3. Find the `POST` to
-   `login.laliga.es/laligadspprob2c.onmicrosoft.com/oauth2/v2.0/token?p=B2C_1A_5ULAIP_PARAMETRIZED_SIGNIN`.
-4. Copy `refresh_token` out of its JSON response, and paste it into the field on
-   **/admin/sync**.
+The credential must be issued to LaLiga's **mobile app** client
+(`af88bcff-1157-40a0-b579-030728aacf0b`). From 2026-11-11 the Fantasy API refuses every
+token issued to the web client that miliga.laliga.com uses, so a refresh token captured
+from that site no longer works, even though it still refreshes. The app's redirect is
+`authredirect://`, which a desktop browser cannot follow; the sign-in link asks for
+`response_mode=form_post` so the code is left in a page the Network tab keeps.
 
-It is a person, a browser and two minutes. Refreshes are headless from then on, using
-the same client id that issued the token — refreshing with a different one fails.
+1. In the browser, open DevTools on the **Network** tab and turn on **Persist Logs**
+   (Firefox: the gear icon; Chrome: "Preserve log").
+2. On **/admin/sync**, press **Open LaLiga sign-in** and log in with the league's
+   Google account. The sign-in link is only good in the browser that opened it, for
+   fifteen minutes.
+3. It ends on a blank page, or the browser asks for an app to open a link. Close that.
+   In the Network tab, open the last request to `login.laliga.es/…/oauth2/authresp`,
+   and in its **Response** find `<input type='hidden' name='code' id='code' value='…'/>`.
+4. Copy that value and paste it into the field, then press **Store credential**. If
+   finding it is awkward, right-click the list → **Save All As HAR**, and paste the
+   whole file instead; the field picks LaLiga's code out of it. A HAR holds the Google
+   session cookies, so do not paste it anywhere else.
+
+The code is good for a few minutes. The page stores the refresh token with the app
+client id, makes one authenticated call, and says whether LaLiga accepted it.
+Refreshes are headless from then on, using the same client id that issued the token —
+refreshing with a different one fails.
 
 ## 8. Start the daily player sweep
 

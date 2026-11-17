@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import {
-  bootstrapCredential,
+  completeLaLigaSignIn,
+  startLaLigaSignIn,
   triggerPlayerSweepNow,
   triggerSyncNow,
   type ActionResult,
@@ -28,19 +29,55 @@ export function SyncControls({
   return (
     <div className="mt-6 space-y-6">
       <form
-        action={(formData) => run("credential", () => bootstrapCredential(formData))}
-        className="space-y-2"
+        action={(formData) => run("credential", () => completeLaLigaSignIn(formData))}
+        className="space-y-3"
       >
-        <label htmlFor="refreshToken" className="block text-sm font-medium">
-          Bootstrap refresh token
+        <h2 className="text-sm font-medium">Replace the LaLiga credential</h2>
+        <ol
+          className="list-decimal space-y-1 pl-5 text-sm"
+          style={{ color: "var(--board-ink-dim)" }}
+        >
+          <li>
+            Open the browser&rsquo;s Network tab and turn on Persist Logs, then open the
+            sign-in and log in with the league&rsquo;s Google account.
+          </li>
+          <li>
+            The page ends blank, or the browser asks for an app to open a link. In the
+            Network tab, open the last <code>authresp</code> request and copy the value of
+            the hidden <code>code</code> input from its response. Exporting the whole log
+            and pasting that works too.
+          </li>
+          <li>Paste it here within ten minutes and store it.</li>
+        </ol>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={async () => {
+            // Opened before the await, while the click still counts as one: a window
+            // opened after it is a popup, and browsers block those.
+            const tab = window.open("", "_blank");
+            const { url } = await startLaLigaSignIn();
+            if (tab) {
+              tab.opener = null;
+              tab.location.href = url;
+            } else {
+              window.location.href = url;
+            }
+          }}
+          className="board-button"
+        >
+          Open LaLiga sign-in
+        </button>
+        <label htmlFor="signInCode" className="sr-only">
+          Sign-in code
         </label>
         <textarea
-          id="refreshToken"
-          name="refreshToken"
+          id="signInCode"
+          name="signInCode"
           rows={3}
           className="w-full rounded-md border px-3 py-2 font-mono text-xs"
           style={{ background: "transparent", color: "var(--board-ink)" }}
-          placeholder="Paste the refresh_token captured at miliga.laliga.com"
+          placeholder="The code, the page that holds it, or the exported network log"
         />
         <button type="submit" disabled={pending} className="board-button">
           Store credential

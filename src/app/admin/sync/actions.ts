@@ -3,7 +3,15 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
+import { cookies } from "next/headers";
 import { saveRefreshToken } from "@/lib/fantasy-client/credentials";
+import {
+  APP_CLIENT_ID,
+  buildAuthorizeUrl,
+  createPkce,
+  exchangeAuthCode,
+  extractAuthCode,
+} from "@/lib/fantasy-client/sign-in";
 import { CredentialError, createClient } from "@/lib/fantasy-client";
 import { getEnv } from "@/lib/env";
 import { requirePermission } from "@/lib/auth/guards";
@@ -16,29 +24,85 @@ import { runPlayerSweep } from "@/lib/sync/players";
 import { failureMessage, runAndSchedule } from "@/lib/sync/scheduled-run";
 import { CREDENTIAL_RECOVERY_MESSAGE } from "./credential-state";
 
-/** The public client id of the LaLiga web app, which is what issues the token. */
-const CLIENT_ID = "6457fa17-1224-416a-b21a-ee6ce76e9bc0";
-
 /** Enough to catch a typo, not a validator. Google decides what actually exists. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type ActionResult = { ok: true; message: string } | { ok: false; message: string };
 
-export async function bootstrapCredential(formData: FormData): Promise<ActionResult> {
-  const session = await requirePermission({ sync: ["trigger"] });
-  const token = String(formData.get("refreshToken") ?? "").trim();
+/**
+ * Where the PKCE verifier waits between the two halves of the sign-in.
+ *
+ * HttpOnly and scoped to this page: it is half of a credential, and nothing but the
+ * second action ever needs to read it. Fifteen minutes is far longer than a sign-in takes
+ * and far shorter than anything worth stealing it for.
+ */
+const VERIFIER_COOKIE = "laliga-pkce";
+const VERIFIER_TTL_SECONDS = 15 * 60;
 
-  if (token.length < 100) {
-    return { ok: false, message: "That does not look like a refresh token." };
+/**
+ * The first half of replacing the credential: a sign-in link for LaLiga's APP client.
+ *
+ * Only that client's tokens are accepted by the API since 2026-11-11 — see `sign-in.ts`.
+ */
+export async function startLaLigaSignIn(): Promise<{ url: string }> {
+  await requirePermission({ sync: ["trigger"] });
+  const { verifier, challenge, state } = createPkce();
+  (await cookies()).set(VERIFIER_COOKIE, verifier, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/admin/sync",
+    maxAge: VERIFIER_TTL_SECONDS,
+  });
+  return { url: buildAuthorizeUrl({ challenge, state }) };
+}
+
+/**
+ * The second half: redeem the code the admin pasted, store the refresh token, and prove
+ * it with one authenticated call before saying it worked.
+ */
+export async function completeLaLigaSignIn(formData: FormData): Promise<ActionResult> {
+  const session = await requirePermission({ sync: ["trigger"] });
+  const store = await cookies();
+  const verifier = store.get(VERIFIER_COOKIE)?.value;
+  if (!verifier) {
+    return {
+      ok: false,
+      message: "The sign-in link has expired or was opened elsewhere. Press “Open LaLiga sign-in” again.",
+    };
   }
 
-  await saveRefreshToken(db, {
-    refreshToken: token,
-    clientId: CLIENT_ID,
-    updatedBy: session.user.id,
-  });
+  const code = extractAuthCode(String(formData.get("signInCode") ?? ""));
+  if (!code) {
+    return {
+      ok: false,
+      message:
+        "No LaLiga sign-in code found in that. Paste the value of the hidden “code” input, " +
+        "or the whole page or network export that contains it.",
+    };
+  }
+
+  let refreshToken: string;
+  try {
+    refreshToken = await exchangeAuthCode({ code, verifier });
+  } catch (error) {
+    return { ok: false, message: failureMessage(error) };
+  }
+  store.delete({ name: VERIFIER_COOKIE, path: "/admin/sync" });
+
+  await saveRefreshToken(db, { refreshToken, clientId: APP_CLIENT_ID, updatedBy: session.user.id });
   revalidatePath("/admin/sync");
-  return { ok: true, message: "Credential stored. Run a sync to check it works." };
+
+  try {
+    const client = await createClient(db, getEnv().LALIGA_LEAGUE_ID);
+    await client.getMarket();
+  } catch (error) {
+    return {
+      ok: false,
+      message: `The credential was stored, but LaLiga still refuses it: ${failureMessage(error)}`,
+    };
+  }
+  return { ok: true, message: "Credential stored and accepted by LaLiga. Syncing can resume." };
 }
 
 export async function triggerSyncNow(): Promise<ActionResult> {
