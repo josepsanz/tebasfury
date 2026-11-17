@@ -442,6 +442,18 @@ describe("the squad mapping", () => {
     expect(plain).toMatchObject({ status: 502, errorCode: null });
     expect(isManagerGone(plain)).toBe(false);
   });
+
+  it("names a 401 as the credential state, not an ordinary refusal", async () => {
+    // From 2026-11-11 the API refused every token the WEB client issued while the token
+    // exchange itself kept succeeding, so nothing upstream of here said "credential". Six
+    // days of history read "LaLiga API answered 401" and the admin page never offered the fix.
+    stubFetch({ message: "Invalid credentials" }, 401);
+
+    const error = await getSquad("at", "018012894", "38143526").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(CredentialError);
+    expect((error as Error).message).toContain("Invalid credentials");
+  });
 });
 
 describe("the activity mapping", () => {
