@@ -110,6 +110,28 @@ export async function runSync(deps: {
       weeksSynced.push(w);
     }
 
+    // A settled round is not final: LaLiga revises one when a postponed fixture is played
+    // weeks later (round 6, measured 2026-12-09), and the loop above never asks for a
+    // settled week again. The table's season total is the cheap witness — one call — and
+    // only between rounds, because while a round is live that total leaves the round out.
+    // We cannot tell WHICH round moved, so a disagreement re-reads them all.
+    const revised = week.isLive ? [] : await roundsToReread(db, client);
+    if (revised.length > 0) {
+      for (const w of revised) {
+        if (weeksSynced.includes(w)) continue;
+        const { rows, raw } = await client.getStanding(w);
+        if (rows.length === 0) continue;
+        for (const write of upsertStats(db, rows, w, false)) await write;
+        await db.insert(rawSyncPayloads).values({
+          id: `${runId}-${w}`,
+          endpoint: `standing/${w}`,
+          payload: raw,
+        });
+        weeksSynced.push(w);
+      }
+      weeksSynced.sort((a, b) => a - b);
+    }
+
     await prunePayloads(db, now);
 
     const nextRunAt = decideNextRun(week, now);
@@ -196,6 +218,26 @@ function upsertStats(db: Db, rows: StandingRow[], gameweek: number, live: boolea
           : measured,
       });
   });
+}
+
+/**
+ * Every settled round we hold, when the table's season total disagrees with their sum
+ * for any team it names; otherwise none.
+ *
+ * Only teams the table names: a manager who has left keeps their rounds here and is
+ * missing there. Only settled rows: a provisional one is a round still in play, which
+ * the total leaves out.
+ */
+async function roundsToReread(db: Db, client: FantasyClient): Promise<number[]> {
+  const { rows } = await client.getStanding();
+  if (rows.length === 0) return [];
+
+  const held = (await db.select().from(teamGameweekStats)).filter((r) => !r.isProvisional);
+  const sums = new Map<string, number>();
+  for (const r of held) sums.set(r.teamId, (sums.get(r.teamId) ?? 0) + r.points);
+
+  const drifted = rows.some((row) => (sums.get(row.teamId) ?? 0) !== row.teamPoints);
+  return drifted ? [...new Set(held.map((r) => r.gameweek))].sort((a, b) => a - b) : [];
 }
 
 /** Drops raw payloads past the retention window. They exist to debug a shape change, not to accumulate. */
