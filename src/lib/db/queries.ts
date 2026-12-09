@@ -436,6 +436,13 @@ export async function claimPlayerSweep(
  * read would call that "already stored" for ever, since a settled week is never asked
  * for twice; keying off the eleven instead means a half-write has no player row to
  * join against, is not counted as stored, and self-heals on the very next sweep.
+ *
+ * Nor is a lineup whose total disagrees with its SETTLED round in the standings. LaLiga
+ * revises a round after it settles (a postponed fixture played weeks later), and the
+ * standings sync reads such a round again; the lineup, written once, would keep the old
+ * points for ever. The disagreement is the witness, so the next sweep asks again. A
+ * provisional row is left out: a round in play disagrees all the time, and the live
+ * week is re-asked regardless.
  */
 export async function loadStoredLineupWeeks(db: Db): Promise<Set<string>> {
   const rows = await db
@@ -447,7 +454,16 @@ export async function loadStoredLineupWeeks(db: Db): Promise<Set<string>> {
         eq(roundLineupPlayers.teamId, roundLineups.teamId),
         eq(roundLineupPlayers.gameweek, roundLineups.gameweek),
       ),
-    );
+    )
+    .leftJoin(
+      teamGameweekStats,
+      and(
+        eq(teamGameweekStats.teamId, roundLineups.teamId),
+        eq(teamGameweekStats.gameweek, roundLineups.gameweek),
+        eq(teamGameweekStats.isProvisional, false),
+      ),
+    )
+    .where(sql`${teamGameweekStats.points} is null or ${teamGameweekStats.points} = ${roundLineups.points}`);
   return new Set(rows.map((r) => `${r.teamId}:${r.gameweek}`));
 }
 

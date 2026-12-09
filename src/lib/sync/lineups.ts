@@ -43,9 +43,10 @@ export type LineupSweepResult = {
  * enforced here by which weeks are even considered, not by a check that could be
  * forgotten in some other caller.
  *
- * A settled (non-live) week already stored is skipped: a frozen lineup cannot change,
- * and thirteen calls a week against an unofficial API is the whole budget this
- * feature gets. The live week is re-asked on every sweep regardless of what is
+ * A settled (non-live) week already stored is skipped: thirteen calls a week against
+ * an unofficial API is the whole budget this feature gets. "Stored" excludes a lineup
+ * whose total its settled round has since been revised away from (see
+ * `loadStoredLineupWeeks`), so a revision costs one call per team it touched. The live week is re-asked on every sweep regardless of what is
  * stored, because its points keep climbing until the round settles.
  *
  * One team's failure — a bad fetch, or a write that could not go through — is caught,

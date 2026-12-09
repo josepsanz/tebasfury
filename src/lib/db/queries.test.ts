@@ -685,6 +685,39 @@ describe("loadStoredLineupWeeks", () => {
     expect(await loadStoredLineupWeeks(h.db)).not.toContain("t1:6");
   });
 
+  it("does not count a lineup whose total the settled round has since revised", async () => {
+    // LaLiga revised round 6 weeks after it settled; the standings were read again, the
+    // lineups never were. A disagreement between the two is the witness that this
+    // pair is stale, so it must be asked for again.
+    const db = await createTestDatabase();
+    await db.db.insert(teams).values([
+      { id: "t1", managerId: 1, managerName: "Ada" },
+      { id: "t2", managerId: 2, managerName: "Bruno" },
+    ]);
+    await db.db.insert(players).values({ id: "p1", nickname: "p1", position: "Midfielder", realTeamId: "rt1", status: "ok" });
+    await db.db.insert(gameweeks).values([{ number: 6, isLive: false }, { number: 7, isLive: true }]);
+    const at = new Date("2026-09-08T20:00:00Z");
+    await db.db.insert(roundLineups).values([
+      { teamId: "t1", gameweek: 6, formation: "1-4-4-2", points: 37, snapshotTookOn: at },
+      { teamId: "t2", gameweek: 6, formation: "1-4-4-2", points: 40, snapshotTookOn: at },
+      { teamId: "t1", gameweek: 7, formation: "1-4-4-2", points: 10, snapshotTookOn: at },
+    ]);
+    await db.db.insert(roundLineupPlayers).values([
+      { teamId: "t1", gameweek: 6, playerId: "p1", line: "midfield", weekPoints: 3, inIdeal: false },
+      { teamId: "t2", gameweek: 6, playerId: "p1", line: "midfield", weekPoints: 3, inIdeal: false },
+      { teamId: "t1", gameweek: 7, playerId: "p1", line: "midfield", weekPoints: 3, inIdeal: false },
+    ]);
+    await db.db.insert(teamGameweekStats).values([
+      { teamId: "t1", gameweek: 6, points: 52, isProvisional: false },
+      { teamId: "t2", gameweek: 6, points: 40, isProvisional: false },
+      // A round still in play disagrees all the time; the live week is re-asked anyway.
+      { teamId: "t1", gameweek: 7, points: 14, isProvisional: true },
+    ]);
+
+    expect(await loadStoredLineupWeeks(db.db)).toEqual(new Set(["t2:6", "t1:7"]));
+    await db.close();
+  });
+
   it("returns an empty set before anything has ever been captured", async () => {
     const empty = await createTestDatabase();
     expect(await loadStoredLineupWeeks(empty.db)).toEqual(new Set());
