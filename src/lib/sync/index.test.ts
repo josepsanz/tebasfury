@@ -355,6 +355,67 @@ describe("runSync", () => {
       .toBe("2026-09-04T19:00:00.000Z");
   });
 
+  describe("a settled round the API revises afterwards", () => {
+    // Measured in production on 2026-12-09: round 6 grew by up to 15 points for five
+    // teams weeks after it settled, and the table drifted from the official app's.
+    const settledTwice = (week1: number, total: number) =>
+      fakeClient({ number: 2 }, {
+        "1": [row("1", "Manager A", week1, 1)],
+        "2": [row("1", "Manager A", 10, 1)],
+        live: [row("1", "Manager A", 0, null, { teamPoints: total })],
+      });
+
+    it("is re-read when the table's total disagrees with the rounds we hold", async () => {
+      await runSync({ db: h.db, client: settledTwice(50, 60), now, runId: "r1", trigger: "schedule" });
+
+      const result = await runSync({
+        db: h.db, client: settledTwice(65, 75), now, runId: "r2", trigger: "schedule",
+      });
+
+      expect(result.weeksSynced).toEqual([1, 2]);
+      const week1 = (await h.db.select().from(teamGameweekStats)).find((r) => r.gameweek === 1);
+      expect(week1).toMatchObject({ points: 65, isProvisional: false });
+    });
+
+    it("is left alone when the totals agree", async () => {
+      await runSync({ db: h.db, client: settledTwice(50, 60), now, runId: "r1", trigger: "schedule" });
+      const client = settledTwice(50, 60);
+      const standing = vi.spyOn(client, "getStanding");
+
+      const result = await runSync({ db: h.db, client, now, runId: "r2", trigger: "schedule" });
+
+      expect(result.weeksSynced).toEqual([]);
+      expect(standing.mock.calls).toEqual([[]]);
+    });
+
+    it("ignores a team the table no longer names", async () => {
+      await h.db.insert(teams).values({ id: "2", managerId: 2, managerName: "Manager B" });
+      await h.db.insert(gameweeks).values({ number: 1 });
+      await h.db.insert(teamGameweekStats).values({ teamId: "2", gameweek: 1, points: 30 });
+      await runSync({ db: h.db, client: settledTwice(50, 60), now, runId: "r1", trigger: "schedule" });
+
+      const result = await runSync({
+        db: h.db, client: settledTwice(50, 60), now, runId: "r2", trigger: "schedule",
+      });
+
+      expect(result.weeksSynced).toEqual([]);
+    });
+
+    it("is not checked while a round is live, when the total leaves the round out", async () => {
+      await runSync({ db: h.db, client: settledTwice(50, 60), now, runId: "r1", trigger: "schedule" });
+      const client = fakeClient({ number: 3, isLive: true }, {
+        "1": [row("1", "Manager A", 65, 1)],
+        live: [row("1", "Manager A", 20, null, { livePoints: 20, teamPoints: 999 })],
+      });
+
+      const result = await runSync({ db: h.db, client, now, runId: "r2", trigger: "schedule" });
+
+      expect(result.weeksSynced).toEqual([3]);
+      const week1 = (await h.db.select().from(teamGameweekStats)).find((r) => r.gameweek === 1);
+      expect(week1?.points).toBe(50);
+    });
+  });
+
   describe("a current gameweek that has not been played", () => {
     // `week/current` is not known to wait until a round opens before naming it. If it
     // does not, writing that round settled would drop it into the settled set for
